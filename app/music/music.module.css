@@ -175,14 +175,20 @@
   align-items: center;
   gap: 10px;
   width: 280px;
-  padding-left: 4px;
+  padding: 0 0 0 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .mark { display: block; flex: none; filter: drop-shadow(0 4px 12px rgba(255, 122, 51, 0.25)); }
 .brand:hover .mark { transform: rotate(-6deg); }
 .mark { transition: transform 0.2s; }
 .wordmark { font-size: 20px; font-weight: 800; letter-spacing: -0.045em; line-height: 1; }
 .wordmark span { margin-left: 3px; font-weight: 500; letter-spacing: -0.02em; color: var(--muted); }
-.brandSm { display: block; border-radius: 9px; }
+.brandSm { display: block; padding: 0; border: 0; background: none; border-radius: 9px; cursor: pointer; }
 .topMid {
   display: flex;
   align-items: center;

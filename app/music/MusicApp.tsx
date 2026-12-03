@@ -39,7 +39,6 @@ import {
   XIcon,
 } from "@phosphor-icons/react/dist/ssr";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import Link from "next/link";
 import { SAMPLES } from "./samples";
 import {
   clean,
@@ -48,12 +47,15 @@ import {
   load,
   loadResume,
   merge,
+  moveTarget,
   newId,
+  packMove,
   pushHistory,
   sameSong,
   save,
   saveResume,
   songKey,
+  unpackMove,
   type Collection,
   type Saved,
   type Song,
@@ -241,7 +243,7 @@ async function fetchCollection(link: string): Promise<Collection> {
 
 const shareLink = (c: Collection) => {
   const [, kind, id] = c.id.split(":");
-  return `${window.location.origin}/music?${kind === "album" ? "a" : "p"}=${id}`;
+  return `${window.location.origin}${window.location.pathname.startsWith("/music") ? "/music" : "/"}?${kind === "album" ? "a" : "p"}=${id}`;
 };
 
 /* ── The app ── */
@@ -692,6 +694,16 @@ export function MusicApp() {
 
   /* ── Start-up: saved data, resume, and ?p= / ?a= links ── */
   useEffect(() => {
+    // Old address: hand the library over to music.x45.in and go there.
+    const to = moveTarget();
+    if (to) {
+      void packMove().then((p) => window.location.replace(to + (p ? `#move=${p}` : "")));
+      return;
+    }
+    const moved = window.location.hash.startsWith("#move=") ? window.location.hash.slice(6) : null;
+    if (moved) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    void (moved ? unpackMove(moved) : Promise.resolve(false)).then((ok) => {
+    if (moved) say(ok ? "Your library moved here with you" : "Could not bring your library over. Use Export and Import.");
     const d = load();
     setData(d);
     st.current.data = d;
@@ -720,6 +732,7 @@ export function MusicApp() {
       url.searchParams.delete("a");
       window.history.replaceState(null, "", url);
     }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1562,10 +1575,10 @@ export function MusicApp() {
     <div className={s.app} data-noright={!cur || undefined}>
       {/* ── Top bar (desktop) ── */}
       <header className={s.top}>
-        <Link className={s.brand} href="/" title="Back to x45.in">
+        <button type="button" className={s.brand} onClick={() => go({ name: "home" })} title="Home">
           <Mark size={32} />
           <span className={s.wordmark}>x45<span>music</span></span>
-        </Link>
+        </button>
         <div className={s.topMid}>
           <button type="button" className={s.roundBtn} onClick={() => go({ name: "home" })} aria-label="Home" title="Home">
             <HouseIcon size={22} weight={view.name === "home" ? "fill" : "bold"} />
@@ -1601,7 +1614,7 @@ export function MusicApp() {
           {view.name === "col" ? (
             <button type="button" className={s.iconBtn} onClick={back} aria-label="Back"><CaretLeftIcon size={22} weight="bold" /></button>
           ) : (
-            <Link className={s.brandSm} href="/" aria-label="Back to x45.in"><Mark size={32} /></Link>
+            <button type="button" className={s.brandSm} onClick={() => go({ name: "home" })} aria-label="Home"><Mark size={32} /></button>
           )}
           <span className={s.mobileTitle}>{view.name === "home" ? greet : ""}</span>
         </div>

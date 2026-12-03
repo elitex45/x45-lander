@@ -11,14 +11,21 @@ const nextConfig: NextConfig = {
       // The single-playlist player grew into x45 Music.
       { source: "/projects/playlist-player", destination: "/music", permanent: true },
       { source: "/tools/playlist-player", destination: "/tools/music", permanent: true },
+      // On music.x45.in the app sits at the root.
+      { source: "/music", has: [{ type: "host", value: "music\\..+" }], destination: "/", permanent: true },
     ];
   },
   async rewrites() {
-    return [
-      // PostHog goes through this domain so blockers do not eat it.
-      { source: "/ingest/static/:path*", destination: `${POSTHOG_ASSETS}/static/:path*` },
-      { source: "/ingest/:path*", destination: `${POSTHOG_HOST}/:path*` },
-    ];
+    return {
+      // music.x45.in/ shows the music app; the x45.in home page is untouched.
+      beforeFiles: [{ source: "/", has: [{ type: "host", value: "music\\..+" }], destination: "/music" }],
+      afterFiles: [
+        // PostHog goes through this domain so blockers do not eat it.
+        { source: "/ingest/static/:path*", destination: `${POSTHOG_ASSETS}/static/:path*` },
+        { source: "/ingest/:path*", destination: `${POSTHOG_HOST}/:path*` },
+      ],
+      fallback: [],
+    };
   },
   // PostHog endpoints end with a slash; do not redirect them.
   skipTrailingSlashRedirect: true,

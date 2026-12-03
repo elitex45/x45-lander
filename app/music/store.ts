@@ -219,6 +219,55 @@ export function merge(base: Saved, add: Saved): Saved {
   };
 }
 
+/* ── Moving to music.x45.in ──
+ * Browser storage belongs to one address, so a library saved on x45.in/music
+ * cannot be read on music.x45.in. The old page packs it into the link's #hash
+ * (which never reaches a server) and the new page unpacks it once. */
+
+const b64url = (bytes: Uint8Array) => {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const pipe = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream) =>
+  new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(t)).arrayBuffer());
+
+/** The saved library and resume point, gzipped for a link. Null when there is nothing to move. */
+export async function packMove(): Promise<string | null> {
+  try {
+    const lib = localStorage.getItem(KEY);
+    if (!lib) return null;
+    const json = JSON.stringify({ lib: JSON.parse(lib), resume: JSON.parse(localStorage.getItem(RESUME_KEY) ?? "null") });
+    return b64url(await pipe(new TextEncoder().encode(json), new CompressionStream("gzip")));
+  } catch {
+    return null;
+  }
+}
+
+/** Add a moved library to this browser's one (like Import), and take its resume point if there is none here. */
+export async function unpackMove(packed: string): Promise<boolean> {
+  try {
+    const o = JSON.parse(new TextDecoder().decode(await pipe(unb64url(packed), new DecompressionStream("gzip"))));
+    const lib = clean(o.lib);
+    if (!lib) return false;
+    const here = localStorage.getItem(KEY);
+    if (!save(here ? merge(load(), lib) : lib)) return false;
+    if (o.resume && !localStorage.getItem(RESUME_KEY)) localStorage.setItem(RESUME_KEY, JSON.stringify(o.resume));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** On the old address (x45.in/music, or localhost in dev), where the app now lives. */
+export function moveTarget(): string | null {
+  const { hostname, port, protocol, search } = window.location;
+  const to =
+    hostname === "x45.in" || hostname === "www.x45.in" ? "music.x45.in" : hostname === "localhost" ? "music.localhost" : null;
+  return to ? `${protocol}//${to}${port ? `:${port}` : ""}/${search}` : null;
+}
+
 export function exportFile(data: Saved) {
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
   const a = document.createElement("a");
