@@ -27,6 +27,8 @@ export interface Collection {
   addedAt: number;
   playedAt?: number;
   fetchedAt?: number;
+  /** The user gave it their own name; refreshes from Spotify keep it. */
+  renamed?: boolean;
 }
 
 export type Repeat = "off" | "all" | "one";
@@ -113,6 +115,7 @@ function cleanCollection(x: unknown): Collection | null {
     addedAt: num(o.addedAt) || Date.now(),
     playedAt: num(o.playedAt) || undefined,
     fetchedAt: num(o.fetchedAt) || undefined,
+    renamed: o.renamed === true || undefined,
   };
 }
 

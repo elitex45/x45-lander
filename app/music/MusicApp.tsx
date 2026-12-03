@@ -58,7 +58,7 @@ import {
   type Saved,
   type Song,
 } from "./store";
-import { fetchLyrics, fmt, loadYT, songFromVideo, totalTime, type Lyrics, type YTPlayer } from "./yt";
+import { fetchLyrics, findArt, fmt, isYtThumb, loadYT, songFromVideo, totalTime, type Lyrics, type YTPlayer } from "./yt";
 import s from "./music.module.css";
 
 type View = { name: "home" } | { name: "col"; id: string } | { name: "search" } | { name: "library" };
@@ -149,7 +149,15 @@ function useTone(url?: string | null) {
 function Cover({ src, size, round }: { src?: string | null; size?: number; round?: boolean }) {
   return (
     <span className={s.cover} style={{ width: size, height: size, borderRadius: round ? "50%" : undefined }}>
-      {src ? (
+      {src && isYtThumb(src) ? (
+        <>
+          {/* A wide YouTube frame: show all of it, over a blurred copy, instead of a zoomed-in crop. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt="" loading="lazy" className={s.coverBlur} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt="" loading="lazy" className={s.coverWide} />
+        </>
+      ) : src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt="" loading="lazy" />
       ) : (
@@ -631,7 +639,7 @@ export function MusicApp() {
     say(`Removed from ${col.name}`);
   };
   const renameCol = (col: Collection, name: string) =>
-    setData((d) => ({ ...d, collections: d.collections.map((c) => (c.id === col.id ? { ...c, name: name.slice(0, 100) } : c)) }));
+    setData((d) => ({ ...d, collections: d.collections.map((c) => (c.id === col.id ? { ...c, name: name.slice(0, 100), renamed: c.kind === "mine" ? undefined : true } : c)) }));
 
   const playCol = (col: Collection, index?: number) => {
     if (!col.songs.length) return;
@@ -752,7 +760,7 @@ export function MusicApp() {
       .then((fresh) =>
         setData((d) => ({
           ...d,
-          collections: d.collections.map((x) => (x.id === c.id ? { ...x, name: fresh.name, cover: fresh.cover, songs: fresh.songs, fetchedAt: Date.now() } : x)),
+          collections: d.collections.map((x) => (x.id === c.id ? { ...x, name: x.renamed ? x.name : fresh.name, cover: fresh.cover, songs: fresh.songs, fetchedAt: Date.now() } : x)),
         })),
       )
       .catch(() => {});
@@ -768,10 +776,14 @@ export function MusicApp() {
     while (artBusy.current < 4 && artQueue.current.length) {
       const id = artQueue.current.shift()!;
       artBusy.current++;
-      fetch(`https://open.spotify.com/oembed?url=spotify:track:${id}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { thumbnail_url?: string } | null) => {
-          if (d?.thumbnail_url) setData((x) => ({ ...x, art: { ...x.art, [id]: d.thumbnail_url! } }));
+      const song = artSongs.current.get(id);
+      (id.startsWith("yt:")
+        ? song ? findArt(song) : Promise.resolve(null)
+        : fetch(`https://open.spotify.com/oembed?url=spotify:track:${id}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: { thumbnail_url?: string } | null) => d?.thumbnail_url ?? null))
+        .then((url) => {
+          if (url) setData((x) => ({ ...x, art: { ...x.art, [id]: url } }));
         })
         .catch(() => {})
         .finally(() => {
@@ -780,13 +792,27 @@ export function MusicApp() {
         });
     }
   };
+  // Songs found on YouTube, by id, so the cover lookup knows their title.
+  const artSongs = useRef(new Map<string, Song>());
+  /** data-art on a row: ask for a cover when the song has none, or only a YouTube frame. */
+  const artId = (x: Song) => {
+    if (!x.cover) return x.id;
+    if (!isYtThumb(x.cover)) return undefined;
+    artSongs.current.set(x.id, x);
+    return x.id;
+  };
   const wantArt = (id?: string) => {
-    if (!id || id.startsWith("yt:") || artWanted.current.has(id) || st.current.data.art[id]) return;
+    if (!id || (id.startsWith("yt:") && !artSongs.current.has(id)) || artWanted.current.has(id) || st.current.data.art[id]) return;
     artWanted.current.add(id);
     artQueue.current.push(id);
     pumpArt.current();
   };
-  const coverOf = (song: Song | null) => (song ? song.cover ?? data.art[song.id] ?? null : null);
+  const coverOf = (song: Song | null) =>
+    song ? (isYtThumb(song.cover) ? data.art[song.id] ?? song.cover : song.cover ?? data.art[song.id]) ?? null : null;
+  // The song playing now may not be on screen in a list: ask for its cover too.
+  useEffect(() => {
+    if (cur && isYtThumb(cur.cover)) wantArt(artId(cur));
+  }, [cur]);
 
   // Ask for covers of rows as they scroll into view.
   useEffect(() => {
@@ -881,6 +907,50 @@ export function MusicApp() {
     }, Math.max(0, sleep.at - Date.now()));
     return () => window.clearTimeout(id);
   }, [sleep]);
+
+  /* ── Full player: pull down to close, and never let the browser pull-to-refresh ── */
+  const fullRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = fullRef.current;
+    if (!el || !full) return;
+    const root = document.documentElement;
+    const prevOver = root.style.overscrollBehaviorY;
+    root.style.overscrollBehaviorY = "none";
+    let y0 = -1;
+    let dy = 0;
+    const start = (e: TouchEvent) => {
+      const t = e.target as HTMLElement;
+      y0 = el.scrollTop <= 0 && !t.closest("input, [role=menu]") ? e.touches[0].clientY : -1;
+      dy = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (y0 < 0) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy <= 0) { el.style.transform = ""; return; }
+      e.preventDefault();
+      el.style.transition = "none";
+      el.style.transform = `translateY(${dy}px)`;
+    };
+    const end = () => {
+      if (y0 < 0) return;
+      el.style.transition = "";
+      el.style.transform = "";
+      if (dy > 120) setFull(false);
+      y0 = -1;
+      dy = 0;
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      root.style.overscrollBehaviorY = prevOver;
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [full]);
 
   /* ── Keyboard, lock screen and tab title ── */
   const keys = useRef({ toggle, advance, prev });
@@ -1191,7 +1261,7 @@ export function MusicApp() {
           <h2>Recently played songs</h2>
           <div className={s.cards}>
             {data.history.slice(0, 12).map((x, i) => (
-              <div key={`${x.id}-${i}`} className={s.card} role="button" tabIndex={0} data-art={!x.cover ? x.id : undefined}
+              <div key={`${x.id}-${i}`} className={s.card} role="button" tabIndex={0} data-art={artId(x)}
                 onClick={() => void start(x, i, { id: "history", name: "Recently played", songs: data.history })}
                 onKeyDown={(e) => e.key === "Enter" && void start(x, i, { id: "history", name: "Recently played", songs: data.history })}>
                 <span className={s.cardArt}>
@@ -1213,7 +1283,7 @@ export function MusicApp() {
     const on = sameSong(cur, x);
     const gone = missing.has(songKey(x));
     return (
-      <div key={`${x.id}-${i}`} className={s.tr} data-on={on || undefined} data-missing={gone || undefined} data-art={!x.cover ? x.id : undefined}
+      <div key={`${x.id}-${i}`} className={s.tr} data-on={on || undefined} data-missing={gone || undefined} data-art={artId(x)}
         onClick={() => (on ? toggle() : onPlay())} onDoubleClick={(e) => e.preventDefault()}>
         <span className={s.num}>
           {on && playing ? <span className={s.bars}><i /><i /><i /></span> : on && busy ? <span className={s.spin} /> : opts.num === false ? <PlayIcon size={14} weight="fill" /> : i + 1}
@@ -1257,7 +1327,7 @@ export function MusicApp() {
     const isSaved = col.id === LIKED || !!saved(col.id);
     const term = find.trim().toLowerCase();
     const rows = col.songs.map((x, i) => ({ x, i })).filter(({ x }) => !term || `${x.title} ${x.artist}`.toLowerCase().includes(term));
-    const editable = col.kind === "mine" && col.id !== LIKED;
+    const editable = isSaved && col.id !== LIKED;
     const moreItems: MenuItem[] = [
       { label: "Add all to queue", onClick: () => { setQueue((x) => [...x, ...col.songs]); say(`Added ${col.songs.length} songs to queue`); } },
       ...(col.kind !== "mine"
@@ -1426,7 +1496,7 @@ export function MusicApp() {
             <button type="button" className={s.link} onClick={() => setQueue([])}>Clear queue</button>
           </p>
           {queue.map((x, i) => (
-            <div key={`${x.id}-q${i}`} className={s.qItem} data-art={!x.cover ? x.id : undefined}>
+            <div key={`${x.id}-q${i}`} className={s.qItem} data-art={artId(x)}>
               <button type="button" className={s.qPlay} onClick={() => { setQueue((qq) => qq.filter((_, k) => k !== i)); void start(x, pos); }}>
                 <Cover src={coverOf(x)} size={44} />
                 <span className={s.meta}>
@@ -1445,7 +1515,7 @@ export function MusicApp() {
         <>
           <p className={s.qHead}>Next from: {ctx.name}{data.shuffle && <span className={s.qNote}> (shuffle on)</span>}</p>
           {upcoming.map(({ song: x, i }) => (
-            <div key={`${x.id}-u${i}`} className={s.qItem} data-art={!x.cover ? x.id : undefined}>
+            <div key={`${x.id}-u${i}`} className={s.qItem} data-art={artId(x)}>
               <button type="button" className={s.qPlay} onClick={() => void start(x, i)}>
                 <Cover src={coverOf(x)} size={44} />
                 <span className={s.meta}>
@@ -1588,7 +1658,7 @@ export function MusicApp() {
                     <button type="button" className={s.link} onClick={() => setRight("queue")}>Open queue</button>
                   </div>
                   {nextUp.map((x, i) => (
-                    <div key={`${x.id}-n${i}`} className={s.qItem} data-art={!x.cover ? x.id : undefined}>
+                    <div key={`${x.id}-n${i}`} className={s.qItem} data-art={artId(x)}>
                       <Cover src={coverOf(x)} size={40} />
                       <span className={s.meta}>
                         <span className={s.t1}>{x.title}</span>
@@ -1677,7 +1747,7 @@ export function MusicApp() {
       </nav>
 
       {/* ── Full player (phone, and full screen on desktop) ── */}
-      <div className={s.full} style={nowTone ? ({ "--tone": nowTone } as CSSProperties) : undefined} data-open={(full && !!cur) || undefined} aria-hidden={!full} role="dialog" aria-label="Player">
+      <div ref={fullRef} className={s.full} style={nowTone ? ({ "--tone": nowTone } as CSSProperties) : undefined} data-open={(full && !!cur) || undefined} aria-hidden={!full} role="dialog" aria-label="Player">
         <div className={s.fullTop}>
           <button type="button" className={s.iconBtn} onClick={() => setFull(false)} aria-label="Close"><CaretDownIcon size={24} weight="bold" /></button>
           <div className={s.fullFrom}>

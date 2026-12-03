@@ -42,6 +42,36 @@ export function loadYT(): Promise<YTNamespace> {
   return ytReady;
 }
 
+/** True when a cover is a YouTube video frame (wide), not real album art. */
+export const isYtThumb = (src?: string | null) => !!src && src.includes("i.ytimg.com/");
+
+const core = (t: string) =>
+  t
+    .split("|")[0]
+    .replace(/[([{][^)\]}]*[)\]}]/g, " ")
+    .replace(/\b(official|lyrical|lyrics?|video|audio|full|song|hd|4k|mv|reaction|edit|tamil|telugu|hindi|malayalam|kannada)\b/gi, " ")
+    .replace(/[^\p{L}\p{N}' ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Real square album art for a song found on YouTube, from the free iTunes search.
+ * Only trusts a result whose track name contains the song's cleaned-up title.
+ */
+export async function findArt(song: Pick<Song, "title" | "artist">): Promise<string | null> {
+  const title = core(song.title);
+  if (title.length < 2) return null;
+  const ask = async (term: string) => {
+    const r = await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=5&term=${encodeURIComponent(term)}`);
+    if (!r.ok) return null;
+    const d = (await r.json()) as { results?: { trackName?: string; artworkUrl100?: string }[] };
+    const hit = (d.results ?? []).find((x) => x.artworkUrl100 && core(x.trackName ?? "").includes(title));
+    return hit ? hit.artworkUrl100!.replace(/\/\d+x\d+bb\./, "/600x600bb.") : null;
+  };
+  return (await ask(`${title} ${core(song.artist)}`)) ?? (await ask(title));
+}
+
 /** A YouTube search result as a song: "Artist - Title (Official Video)" -> parts. */
 export function songFromVideo(r: { id: string; title: string; seconds: number | null; channel?: string }): Song {
   const channel = (r.channel ?? "").replace(/\s*-\s*Topic$/i, "").replace(/VEVO$/i, "").trim();
