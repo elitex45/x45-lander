@@ -5,6 +5,7 @@ import { ReadmePreview } from "../components/previews/ReadmePreview";
 import { TweetExporterPreview } from "../components/previews/TweetExporterPreview";
 import { CopyClipPreview } from "../components/previews/CopyClipPreview";
 import { TempMailPreview } from "../components/previews/TempMailPreview";
+import { PlaylistPreview } from "../components/previews/PlaylistPreview";
 
 export type ToolKind = "web" | "extension" | "mac" | "cli";
 
@@ -47,6 +48,53 @@ export const KIND_LABEL: Record<ToolKind, string> = {
  * A preview is optional; cards without one still look fine.
  */
 export const TOOLS: Tool[] = [
+  {
+    slug: "playlist-player",
+    name: "Playlist player",
+    desc: "Paste a Spotify playlist link. Every song plays right here, sound only.",
+    href: "/projects/playlist-player",
+    kind: "web",
+    repo: "https://github.com/elitex45/x45-lander/tree/main/app/projects/playlist-player",
+    added: "2026-12-03",
+    preview: <PlaylistPreview />,
+    details: [
+      "Paste any public Spotify playlist link and see every song in it.",
+      "Each song is found on YouTube and played with no video, one after another.",
+      "Shuffle, skip, seek, keyboard keys and a player that fits a phone.",
+      "No account, no app, no key. Long playlists load their first 100 songs.",
+    ],
+    cta: "Open the player",
+    seo: {
+      title: "Playlist Player: Play a Spotify Playlist Free, No Account",
+      description: "Paste a public Spotify playlist link and listen to every song right in your browser, found on YouTube and played as sound only. No login, no app, no key.",
+      keywords: [
+        "play spotify playlist without spotify",
+        "spotify playlist to youtube",
+        "spotify playlist player",
+        "listen to spotify playlist free",
+        "youtube audio player",
+        "playlist converter",
+      ],
+      faq: [
+        {
+          q: "Do I need a Spotify or YouTube account?",
+          a: "No. Paste a public playlist link and press play. Nothing to sign in to.",
+        },
+        {
+          q: "Where does the music come from?",
+          a: "Each song is searched on YouTube and played through YouTube's own player, with the video hidden. Spotify only gives the song list.",
+        },
+        {
+          q: "Why do only 100 songs show up?",
+          a: "Spotify's public playlist page lists at most the first 100 songs, so longer playlists stop there.",
+        },
+        {
+          q: "Can I share a playlist?",
+          a: "Yes. Press the link button and send it. The page opens with the same playlist loaded.",
+        },
+      ],
+    },
+  },
   {
     slug: "temp-mail",
     name: "Temp mail",
