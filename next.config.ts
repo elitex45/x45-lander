@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
     return [
       // The old index page duplicated the home page; the tools live there now.
       { source: "/projects", destination: "/#tools", permanent: true },
+      // The single-playlist player grew into x45 Music.
+      { source: "/projects/playlist-player", destination: "/music", permanent: true },
+      { source: "/tools/playlist-player", destination: "/tools/music", permanent: true },
     ];
   },
   async rewrites() {

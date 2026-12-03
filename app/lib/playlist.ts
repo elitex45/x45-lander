@@ -14,7 +14,10 @@ export interface Song {
   durationMs: number;
 }
 
+export type Kind = "playlist" | "album";
+
 export interface Playlist {
+  kind?: Kind;
   id: string;
   name: string;
   owner: string;
@@ -22,20 +25,23 @@ export interface Playlist {
   songs: Song[];
 }
 
-/** Accepts a share link, an open.spotify.com URL, a spotify: URI or a bare id. */
-export function playlistId(input: string): string | null {
+/** Playlist or album from a share link, an open.spotify.com URL, a spotify: URI or a bare id (= playlist). */
+export function collectionRef(input: string): { kind: Kind; id: string } | null {
   const s = input.trim();
-  const m =
-    s.match(/playlist[/:]([A-Za-z0-9]{22})/) ?? s.match(/^([A-Za-z0-9]{22})$/);
-  return m ? m[1] : null;
+  const m = s.match(/(playlist|album)[/:]([A-Za-z0-9]{22})/);
+  if (m) return { kind: m[1] as Kind, id: m[2] };
+  const bare = s.match(/^([A-Za-z0-9]{22})$/);
+  return bare ? { kind: "playlist", id: bare[1] } : null;
 }
 
-export async function fetchPlaylist(id: string): Promise<Playlist> {
-  const res = await fetch(`https://open.spotify.com/embed/playlist/${id}`, {
+/** A playlist or an album from Spotify's public embed page (max 100 songs). */
+export async function fetchCollection(kind: Kind, id: string): Promise<Playlist> {
+  const res = await fetch(`https://open.spotify.com/embed/${kind}/${id}`, {
     headers: { "user-agent": UA, "accept-language": "en" },
     next: { revalidate: 600 },
   });
-  if (res.status === 404) throw new PlaylistError("Playlist not found. Is it public?", 404);
+  const what = kind === "album" ? "Album" : "Playlist";
+  if (res.status === 404) throw new PlaylistError(`${what} not found. Is it public?`, 404);
   if (!res.ok) throw new PlaylistError("Spotify did not answer. Try again.", 502);
 
   const html = await res.text();
@@ -46,6 +52,8 @@ export async function fetchPlaylist(id: string): Promise<Playlist> {
     name?: string;
     subtitle?: string;
     coverArt?: { sources?: { url: string; width?: number }[] };
+    // Albums keep their cover here instead of coverArt.
+    visualIdentity?: { image?: { url: string; maxWidth?: number }[] };
     trackList?: { uri?: string; title?: string; subtitle?: string; duration?: number }[];
   };
   let entity: Raw | undefined;
@@ -54,15 +62,19 @@ export async function fetchPlaylist(id: string): Promise<Playlist> {
   } catch {
     /* falls through */
   }
-  if (!entity?.trackList) throw new PlaylistError("Playlist not found. Is it public?", 404);
+  if (!entity?.trackList) throw new PlaylistError(`${what} not found. Is it public?`, 404);
 
-  const sources = entity.coverArt?.sources ?? [];
+  const sources = [
+    ...(entity.coverArt?.sources ?? []),
+    ...(entity.visualIdentity?.image ?? []).map((x) => ({ url: x.url, width: x.maxWidth })),
+  ];
   const cover =
     [...sources].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]?.url ?? null;
 
   return {
+    kind,
     id,
-    name: entity.name ?? "Playlist",
+    name: entity.name ?? what,
     owner: entity.subtitle ?? "",
     cover,
     songs: entity.trackList
@@ -85,6 +97,8 @@ export interface Candidate {
   id: string;
   title: string;
   seconds: number | null;
+  /** Channel name, when the page has it. */
+  channel?: string;
 }
 
 const toSeconds = (t: string) => t.split(":").reduce((acc, x) => acc * 60 + Number(x), 0);
@@ -121,7 +135,8 @@ function parseResults(html: string): Candidate[] {
     if (vr) {
       const runs = (vr.title as { runs?: { text: string }[] })?.runs ?? [];
       const len = (vr.lengthText as { simpleText?: string })?.simpleText;
-      add({ id: String(vr.videoId), title: runs.map((r) => r.text).join(""), seconds: len ? toSeconds(len) : null });
+      const owner = (vr.ownerText as { runs?: { text: string }[] })?.runs?.[0]?.text;
+      add({ id: String(vr.videoId), title: runs.map((r) => r.text).join(""), seconds: len ? toSeconds(len) : null, channel: owner });
       return;
     }
     const lv = n.lockupViewModel as Node | undefined;
@@ -129,7 +144,8 @@ function parseResults(html: string): Candidate[] {
       if (lv.contentType === "LOCKUP_CONTENT_TYPE_VIDEO") {
         const meta = (lv.metadata as Node)?.lockupMetadataViewModel as { title?: { content?: string } } | undefined;
         const len = JSON.stringify(lv.contentImage ?? {}).match(/"text":"(\d+(?::\d\d)+)"/);
-        add({ id: String(lv.contentId), title: meta?.title?.content ?? "", seconds: len ? toSeconds(len[1]) : null });
+        const owner = JSON.stringify(lv.metadata ?? {}).match(/"a11yLabel":"Go to channel ([^"]+)"/);
+        add({ id: String(lv.contentId), title: meta?.title?.content ?? "", seconds: len ? toSeconds(len[1]) : null, channel: owner?.[1] });
       }
       return;
     }
@@ -137,6 +153,22 @@ function parseResults(html: string): Candidate[] {
   };
   walk(data);
   return out;
+}
+
+/** Plain YouTube video search, in YouTube's order. */
+export async function searchVideos(query: string): Promise<Candidate[]> {
+  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
+  let found: Candidate[] = [];
+  // YouTube now and then answers with a page that has no results. Try twice,
+  // and never keep that empty page in a cache.
+  for (let tries = 0; tries < 2 && !found.length; tries++) {
+    const res = await fetch(url, {
+      headers: { "user-agent": UA, "accept-language": "en" },
+      cache: "no-store",
+    });
+    if (res.ok) found = parseResults(await res.text());
+  }
+  return found;
 }
 
 /**
@@ -150,17 +182,7 @@ export async function findVideos(
   query: string,
   want: { seconds?: number; title?: string } = {},
 ): Promise<Candidate[]> {
-  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
-  let found: Candidate[] = [];
-  // YouTube now and then answers with a page that has no results. Try twice,
-  // and never keep that empty page in a cache.
-  for (let tries = 0; tries < 2 && !found.length; tries++) {
-    const res = await fetch(url, {
-      headers: { "user-agent": UA, "accept-language": "en" },
-      cache: "no-store",
-    });
-    if (res.ok) found = parseResults(await res.text());
-  }
+  const found = await searchVideos(query);
 
   const allowed = new Set(
     [...(want.title ?? "").matchAll(VERSION_WORDS)].map((m) => m[1].toLowerCase().replace(/[\s-]+/g, "")),
