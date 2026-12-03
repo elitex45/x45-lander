@@ -75,22 +75,33 @@ const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
 const LINK_RE = /(playlist|album)[/:]([A-Za-z0-9]{22})|^([A-Za-z0-9]{22})$/;
 
 /** The x45 Music mark: an "x" drawn as two crossing sound waves. */
-function Mark({ size = 32 }: { size?: number }) {
-  // Each copy needs its own gradient id: a hidden copy's gradient would blank the visible one.
+/** The x45 logo: two crossing bars (orange to purple) and, with `full`, the "45". `size` is the height. */
+function Mark({ size = 32, full = false }: { size?: number; full?: boolean }) {
+  // Each copy needs its own gradient ids: a hidden copy's gradient would blank the visible one.
   const g = `x45m-${useId().replace(/:/g, "")}`;
+  const w = full ? 640 : 236;
   return (
-    <svg className={s.mark} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+    <svg className={s.mark} height={size} width={(size * w) / 172} viewBox={`0 0 ${w} 172`} aria-hidden="true">
       <defs>
-        <linearGradient id={g} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ffa45c" />
-          <stop offset="1" stopColor="#e8521a" />
+        <linearGradient id={`${g}a`} gradientUnits="userSpaceOnUse" x1="22" y1="24" x2="212" y2="150">
+          <stop offset="0" stopColor="#ff5a1f" />
+          <stop offset="1" stopColor="#9b4df0" />
+        </linearGradient>
+        <linearGradient id={`${g}b`} gradientUnits="userSpaceOnUse" x1="212" y1="24" x2="22" y2="150">
+          <stop offset="0" stopColor="#9b4df0" />
+          <stop offset="1" stopColor="#ff8a1e" />
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="60" height="60" rx="16" fill={`url(#${g})`} />
-      <g fill="none" stroke="#170a03" strokeWidth="6" strokeLinecap="round">
-        <path d="M16 18c8 0 10 6 16 14s8 14 16 14" />
-        <path d="M16 46c8 0 10-6 16-14s8-14 16-14" />
+      <g style={{ isolation: "isolate" }} strokeLinecap="round" strokeWidth="44">
+        <line x1="26" y1="24" x2="210" y2="150" stroke={`url(#${g}a)`} />
+        <line x1="210" y1="24" x2="26" y2="150" stroke={`url(#${g}b)`} style={{ mixBlendMode: "multiply" }} opacity="0.92" />
       </g>
+      {full && (
+        <g fill="none" stroke="currentColor" strokeWidth="28" strokeLinejoin="round">
+          <path d="M384 158 L384 20 L262 110 L424 110" />
+          <path d="M622 16 L460 16 L452 92 L584 92 Q622 92 622 125 Q622 158 584 158 L446 158" />
+        </g>
+      )}
     </svg>
   );
 }
@@ -1576,8 +1587,8 @@ export function MusicApp() {
       {/* ── Top bar (desktop) ── */}
       <header className={s.top}>
         <button type="button" className={s.brand} onClick={() => go({ name: "home" })} title="Home">
-          <Mark size={32} />
-          <span className={s.wordmark}>x45<span>music</span></span>
+          <Mark size={24} full />
+          <span className={s.wordmark}>music</span>
         </button>
         <div className={s.topMid}>
           <button type="button" className={s.roundBtn} onClick={() => go({ name: "home" })} aria-label="Home" title="Home">
